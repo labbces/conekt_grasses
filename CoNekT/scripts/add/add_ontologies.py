@@ -71,15 +71,6 @@ def add_obo_peco(filename, empty=True, compressed=False):
 	logger.info("______________________________________________________________________")
 	logger.info("➡️  Adding Plant Experimental Conditions Ontology (PECO) data:")
 
-def add_obo_peco(filename, empty=True, compressed=False):
-	"""
-	Add the Plant Experimental Conditions Ontology from an OBO file to the database.
-	If empty is True, it will first empty the table.
-	"""
-	
-	logger.info("______________________________________________________________________")
-	logger.info("➡️  Adding Plant Experimental Conditions Ontology (PECO) data:")
-
 	# If required empty the table first
 	file_size = os.stat(filename).st_size
 	if empty and file_size > 0:
@@ -113,7 +104,8 @@ def add_obo_peco(filename, empty=True, compressed=False):
 				logger.debug(f"{i} entries processed and committed...")
 			except Exception as e:
 				session.rollback()
-				print(e)
+				print_log_error(logger, f"Failed while inserting PECO entry number {i + 1}: {e}")
+				exit(1)
 					
 		
 	try:
@@ -151,33 +143,6 @@ def add_obo_po(filename, empty=True, compressed=False):
 	
 	obo_parser = OBOParser()
 	obo_parser.readfile(filename, compressed=compressed)
-
-	for i, term in enumerate(obo_parser.terms):
-		if term.id.startswith("PO:"):
-			po = PlantOntology(
-				po_term=term.id,
-				po_class=term.name,
-				po_annotation=term.definition
-			)
-			session.add(po)
-			
-		if i % 500 == 0:
-			# commit to the db frequently to allow WHOOSHEE's indexing function to work without timing out
-			try:
-				session.commit()
-				logger.debug(f"{i} entries processed and committed...")
-			except Exception as e:
-				session.rollback()
-				print_log_error(logger, f"Failed while inserting Plant Ontology entry number {i + 1}: {e}")
-				exit(1)
-
-	try:
-		session.commit()
-		logger.info(f"✅  All {i} entries added to table 'plant_ontology' successfully!")
-	except Exception as e:
-		session.rollback()
-		print_log_error(logger, f"Failed while inserting Plant Ontology entry number {i + 1}: {e}")
-		exit(1)
 
 	for i, term in enumerate(obo_parser.terms):
 		if term.id.startswith("PO:"):
@@ -251,12 +216,6 @@ try:
 	if ontology_data_count == 0:
 		print_log_error(logger, "Must add at least one type of ontology file (e.g., --plant_ontology)")
 		exit(1)
-
-		add_obo_po(po_file)
-
-		if ontology_data_count == 0:
-			print_log_error(logger, "Must add at least one type of ontology file (e.g., --plant_ontology)")
-			exit(1)
 
 	session.close()
 
