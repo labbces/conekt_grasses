@@ -16,6 +16,7 @@ coverage.xml
 tmpgit
 bin
 lib
+lib64
 include
 pip-selfcheck.json
 
