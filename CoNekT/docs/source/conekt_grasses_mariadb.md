@@ -1,11 +1,12 @@
 # Setting up MariaDB and the Flask configuration
 
 This page summarizes the database setup. The complete, tested installation guide is in the
-repository [README](../../../README.md).
+`README.md` file at the root of the repository.
 
 ## Database user and databases
 
-As MariaDB root (`sudo mariadb`):
+As MariaDB root (`sudo mariadb`). Replace `YOUR_DB_PASSWORD` with a password of your choice; the same
+password goes into `CoNekT/config.py`.
 
 ```sql
 CREATE USER 'conekt_grasses_admin'@'localhost' IDENTIFIED BY 'YOUR_DB_PASSWORD';
@@ -18,8 +19,6 @@ GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT
 GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT
   ON conekt_grasses_db_test.* TO 'conekt_grasses_admin'@'localhost';
 GRANT FILE ON *.* TO 'conekt_grasses_admin'@'localhost';
-
-FLUSH PRIVILEGES;
 ```
 
 If the database already exists with another collation:
@@ -28,9 +27,9 @@ If the database already exists with another collation:
 ALTER DATABASE conekt_grasses_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-The tests use the fixed URI in `CoNekT/tests/config.py`
-(`conekt_grasses_admin` / password `admin` / `conekt_grasses_db_test`). On a development machine,
-either use that password or adapt `tests/config.py` locally without committing it.
+The tests use the same user and password as `CoNekT/config.py`, with the `conekt_grasses_db_test`
+database (or the URI in the `CONEKT_TEST_DATABASE_URI` environment variable). They delete all tables
+of that database, so its name must end with `_test`.
 
 Set `max_allowed_packet = 512M` in the `[mysqld]` section of the MariaDB configuration
 (e.g. `/etc/mysql/mariadb.conf.d/50-server.cnf`) and restart MariaDB.

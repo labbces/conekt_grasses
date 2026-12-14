@@ -2,10 +2,22 @@
 
 The recommended way to populate the database is the pipeline script
 `CoNekT/scripts/populate_conekt_grasses.sh`, described in the repository
-[README](../../../README.md#populating-the-database). It runs all the steps below in the right
+`README.md` (section *Populating the Database*). It runs all the steps below in the right
 order, checks the database after each step and can resume from a failed step (`--from STEP`).
 
-This page shows how to run each script individually, e.g. to add data to an existing database.
+To add a species to a populated database, use `populate_conekt_grasses.sh --add-species`
+(section *Adding New Data* of the `README.md`).
+
+This page shows how to run each script individually, for development or debugging. Before running a
+script on a populated database, check what it does when its data is already there:
+
+| Scripts | When run again |
+|---------|----------------|
+| `add_functional_data.py`, `add_ontologies.py`, `add_trs.py --tr_families` | Delete their table and load it again, which also removes the links from every species to it |
+| `add_interproscan.py`, `add_go.py`, `add_cazymes.py`, `calculate_clusters.py` | Add the same data again (duplicates) |
+| `add_species.py`, `add_expression_data.py` | Skip what is already in the database (they do not update it) |
+| `add_network.py`, `add_te_classes.py`, `add_tedistills.py` | Stop with an error if the method already exists |
+| `add_gene_descriptions.py`, `calculate_specificities.py`, `add_trs.py --tr_associations`, `add_gene_families.py`, `update_counts.py` | Safe: they update, replace or add only what is missing |
 
 ## Prerequisites
 
@@ -52,7 +64,9 @@ $S/add/add_trs.py $DBA --tr_families "$D/Functional Data/TRs/RulesFull_Jennifer_
 $S/add/add_te_classes.py $DBA --te_classes "$D/Transposable Elements/TE_Classes.tsv" --description "TE Classes v0.4"
 ```
 
-Each of these scripts empties its tables before inserting, so it can be re-run safely.
+These scripts load data shared by all species. `add_functional_data.py`, `add_ontologies.py` and
+`add_trs.py --tr_families` empty their tables before inserting: on a populated database, this also
+removes the annotations of every species. Run them only on an empty database.
 
 ## 2. Species
 
@@ -101,6 +115,11 @@ $S/build/calculate_clusters.py $DBA --network_method_id $ID --description "My ne
 ```
 
 ## 6. Gene families and TEdistills
+
+`add_gene_families.py` only creates families with at least one gene loaded in the database
+(`--include-empty` creates all of them) and only links genes that have no family of that method yet,
+so it can be run again after adding a species. The species must be in the `Orthogroups.txt` file; if
+OrthoFinder is run again, use a new `--description`, as the orthogroup numbers change.
 
 ```bash
 $S/add/add_gene_families.py $DBA --orthogroups "$D/Comparative Genomics/Orthogroups.txt" --description "OrthoFinder Gene Families v0.3"

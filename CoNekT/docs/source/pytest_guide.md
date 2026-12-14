@@ -34,7 +34,7 @@ For test execution, setup, and running commands, see [Running Tests](run_tests.m
 
 ### 2. Basic Test Structure
 
-Create or edit files in [tests/](../../tests/):
+Create or edit files in `tests/`:
 
 ```python
 import pytest
@@ -106,7 +106,7 @@ class TestMyFunctionality:
 
 ### 4. Using Existing Fixtures
 
-**Available fixtures** (defined in [tests/conftest.py](../../tests/conftest.py)):
+**Available fixtures** (defined in `tests/conftest.py`):
 
 | Fixture | Description | Usage |
 |---------|-------------|-------|
@@ -141,7 +141,7 @@ def test_my_functionality(self, client):
 
 ### 1. Test Data Structure
 
-Synthetic data is stored in [tests/data/](../../tests/data/):
+Synthetic data is stored in `tests/data/`:
 
 ```
 tests/data/
@@ -207,7 +207,7 @@ def test_my_functionality(database):
 
 ### Understanding the Fixture System
 
-**Main file**: [tests/conftest.py](../../tests/conftest.py)
+**Main file**: `tests/conftest.py`
 - Contains all fixtures shared between tests
 - Manages test database lifecycle  
 - Provides synthetic data consistently
@@ -284,7 +284,7 @@ def complex_test_scenario(database, test_species):
 ## Configuration Files and Test System
 
 ### pytest.ini
-**Location**: [tests/pytest.ini](../../tests/pytest.ini)
+**Location**: `tests/pytest.ini`
 
 **What it is**: Main pytest configuration file that controls how tests are executed.
 
@@ -297,7 +297,7 @@ def complex_test_scenario(database, test_species):
 **How it's useful in development**: Allows running pytest from anywhere in project with consistent behavior.
 
 ### conftest.py
-**Location**: [tests/conftest.py](../../tests/conftest.py)
+**Location**: `tests/conftest.py`
 
 **What it is**: Special pytest file containing shared fixtures.
 
@@ -310,7 +310,7 @@ def complex_test_scenario(database, test_species):
 **How it's useful in development**: Avoids code duplication between tests and ensures consistent environment.
 
 ### config.py
-**Location**: [tests/config.py](../../tests/config.py)
+**Location**: `tests/config.py`
 
 **What it is**: Test-specific configuration.
 
