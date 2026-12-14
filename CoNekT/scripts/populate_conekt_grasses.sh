@@ -471,6 +471,24 @@ for s in "${RUN_STEPS[@]}"; do
 done
 [ -z "$missing" ] || { echo "Required input files not found:$missing" >&2; exit 1; }
 
+# Every network listed in NETWORKS must exist: an entry left from the template, or with
+# a wrong path, would otherwise be skipped and the species would end up without a network
+if in_list networks "${RUN_STEPS[@]}"; then
+  for entry in "${NETWORKS[@]}"; do
+    IFS='|' read -r code file desc cdesc <<< "$entry"
+    if [ -z "$code" ] || [ -z "$file" ] || [ -z "$desc" ]; then
+      missing+=$'\n'"  malformed entry (expected 'code|file|network description|clusters description'): $entry"
+    elif [ ! -f "$file" ]; then
+      missing+=$'\n'"  $code: $file"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    echo "Problems in NETWORKS ($CONFIG_FILE):$missing" >&2
+    echo "List only the networks of the species being loaded (the template has example entries)." >&2
+    exit 1
+  fi
+fi
+
 # Virtual environment: the same one used by the web application
 if [ "$VIRTUAL_ENV" != "$BASE_DIR/CoNekT" ]; then
   [ -f "$BASE_DIR/CoNekT/bin/activate" ] || { echo "Virtual environment not found in $BASE_DIR/CoNekT" >&2; exit 1; }
