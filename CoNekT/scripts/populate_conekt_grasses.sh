@@ -3,10 +3,19 @@
 # CoNekT Grasses - database population pipeline
 #
 # Usage:
-#   ./populate_conekt_grasses.sh [--config FILE] [--from STEP] [--only STEP] [--verbose] [--list]
+#   ./populate_conekt_grasses.sh [--config FILE] [--add-species] [--from STEP] [--only STEP]
+#                                [--force] [--verbose] [--list]
 #
 # Configuration is read from 'setup_variables.sh' in this directory
 # (copy it from 'setup_variables.template.sh'), or from the file given with --config.
+#
+#   (no option)    full load of an empty database, starting with 'initdb'
+#   --add-species  add the species in SPECIES_ARRAY (and the networks in NETWORKS)
+#                  to a populated database: runs only the per-species steps
+#   --from STEP    start at STEP (e.g. to resume after an error)
+#   --only STEP    run a single step
+#   --force        allow steps that erase data (initdb, functional, ontologies,
+#                  tr_families) on a database that already has species
 #
 # The screen shows each step, its progress and record counts; the full output of
 # each step goes to $LOG_DIR/pipeline_<step>.log (--verbose also shows it on screen).
@@ -20,6 +29,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG_FILE="$SCRIPT_DIR/setup_variables.sh"
 FROM_STEP=""
 ONLY_STEP=""
+ADD_SPECIES=false
+FORCE=false
 VERBOSE=false
 
 # Ordered list of steps. Each one is implemented by a step_<name> function below.
@@ -45,10 +56,19 @@ STEPS=(
   counts        # update counters shown in the web interface
 )
 
+# Steps run by --add-species: they only add data of the species in SPECIES_ARRAY
+# (or of the networks in NETWORKS), and are safe on a populated database.
+ADD_SPECIES_STEPS=(species descriptions interproscan go cazymes trs expression te_expression
+                   specificity networks families clusters counts)
+
+# Steps that erase existing data: initdb re-creates the tables, and the others
+# delete their table before loading it again (which also removes the links to it).
+DESTRUCTIVE_STEPS=(initdb functional ontologies tr_families)
+
 # ----------------------------------------------------------------------------- helpers
 
 usage() {
-  sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'
   echo "Steps, in order:"
   printf '  %s\n' "${STEPS[@]}"
 }
@@ -360,6 +380,9 @@ step_clusters() {
     IFS='|' read -r code file desc cdesc <<< "$entry"
     id=$(network_method_id "$desc")
     if [ -z "$id" ]; then warn "Network '$desc' is not in the database. Skipping its clusters."; continue; fi
+    if [ "$(db_query "SELECT COUNT(*) FROM coexpression_clustering_methods WHERE network_method_id=$id")" -gt 0 ]; then
+      warn "Network '$desc' already has clusters. Skipping."; continue
+    fi
     info "Clusters: ${cdesc:-$desc} (network_method_id=$id)"
     run_py "$SCRIPT_DIR/build/calculate_clusters.py" "${COMMON_ARGS[@]}" \
       --network_method_id "$id" --description "${cdesc:-$desc clusters}"
@@ -378,6 +401,8 @@ while [ $# -gt 0 ]; do
     --config) CONFIG_FILE="$2"; shift 2 ;;
     --from)   FROM_STEP="$2";   shift 2 ;;
     --only)   ONLY_STEP="$2";   shift 2 ;;
+    --add-species) ADD_SPECIES=true; shift ;;
+    --force)  FORCE=true;       shift ;;
     --verbose) VERBOSE=true;    shift ;;
     --list)   printf '%s\n' "${STEPS[@]}"; exit 0 ;;
     -h|--help) usage; exit 0 ;;
@@ -389,6 +414,15 @@ is_step() { local s; for s in "${STEPS[@]}"; do [ "$s" = "$1" ] && return 0; don
 for s in "$FROM_STEP" "$ONLY_STEP"; do
   [ -z "$s" ] || is_step "$s" || { echo "Unknown step: $s (see --list)" >&2; exit 1; }
 done
+in_list() { local x="$1" y; shift; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
+if $ADD_SPECIES; then
+  [ -z "$ONLY_STEP" ] || { echo "--add-species cannot be combined with --only." >&2; exit 1; }
+  if [ -n "$FROM_STEP" ] && ! in_list "$FROM_STEP" "${ADD_SPECIES_STEPS[@]}"; then
+    echo "Step '$FROM_STEP' is not run by --add-species. Its steps are:" >&2
+    echo "  ${ADD_SPECIES_STEPS[*]}" >&2
+    exit 1
+  fi
+fi
 
 # ----------------------------------------------------------------------------- configuration checks
 
@@ -414,6 +448,7 @@ done
 RUN_STEPS=()
 started=false
 for s in "${STEPS[@]}"; do
+  if $ADD_SPECIES && ! in_list "$s" "${ADD_SPECIES_STEPS[@]}"; then continue; fi
   if [ -n "$ONLY_STEP" ]; then
     [ "$s" = "$ONLY_STEP" ] && RUN_STEPS+=("$s")
     continue
@@ -459,13 +494,33 @@ on_exit() {
     echo >&2
     echo "❌ Pipeline FAILED at step '$CURRENT_STEP' (exit code $code)." >&2
     echo "   Logs: $LOG_DIR" >&2
-    echo "   After fixing the problem, resume with:  $0 --from $CURRENT_STEP" >&2
+    local resume="$0"
+    [ "$CONFIG_FILE" = "$SCRIPT_DIR/setup_variables.sh" ] || resume+=" --config $CONFIG_FILE"
+    $ADD_SPECIES && resume+=" --add-species"
+    if [ -n "$ONLY_STEP" ]; then resume+=" --only $CURRENT_STEP"; else resume+=" --from $CURRENT_STEP"; fi
+    echo "   After fixing the problem, resume with:  $resume" >&2
   fi
 }
 trap on_exit EXIT
 trap 'echo; echo "Interrupted by user." >&2; exit 130' INT TERM
 
 db_query "SELECT 1" > /dev/null || { echo "Cannot connect to database '$DB_NAME' as '$DB_ADMIN'." >&2; exit 1; }
+
+# Steps that erase data are refused on a database that already has species
+species_in_db=$(db_query "SELECT COUNT(*) FROM species" 2>/dev/null) || species_in_db=0
+if [ "${species_in_db:-0}" -gt 0 ] && ! $FORCE; then
+  blocked=()
+  for s in "${RUN_STEPS[@]}"; do
+    if in_list "$s" "${DESTRUCTIVE_STEPS[@]}"; then blocked+=("$s"); fi
+  done
+  if [ ${#blocked[@]} -gt 0 ]; then
+    echo "Database '$DB_NAME' already has $species_in_db species. These steps would erase data:" >&2
+    echo "  ${blocked[*]}" >&2
+    echo "To add species, use --add-species. To reload everything, drop and re-create" >&2
+    echo "the database first, or use --force if you really want to run them." >&2
+    exit 1
+  fi
+fi
 
 # Arguments accepted by every populate script
 COMMON_ARGS=(--db_admin "$DB_ADMIN" --db_name "$DB_NAME" --db_password "$DB_PASSWORD"
@@ -477,6 +532,7 @@ echo "CoNekT Grasses population pipeline"
 echo "  Config : $CONFIG_FILE"
 echo "  Species: ${SPECIES_ARRAY[*]}"
 echo "  Steps  : ${RUN_STEPS[*]}"
+$ADD_SPECIES && echo "  Mode   : --add-species (existing species are not changed)"
 echo "  Logs   : $LOG_DIR"
 
 pipeline_start=$(date +%s)
