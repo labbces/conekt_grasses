@@ -164,6 +164,16 @@ species_sql_list() {
 # Path of a per-species input file: $SPECIES_DIR/<CODE>/<CODE>_<suffix>
 species_file() { echo "$SPECIES_DIR/$1/$1_$2"; }
 
+# Reports, for each species in SPECIES_ARRAY, the rows of an association table
+# (one with a sequence_id column) that belong to that species
+report_species_assoc() {
+  local label="$1" table="$2" c
+  for c in "${SPECIES_ARRAY[@]}"; do
+    report_rows "$label of $c" "SELECT COUNT(*) FROM $table x JOIN sequences q ON q.id = x.sequence_id
+                                JOIN species s ON s.id = q.species_id WHERE s.code = '$(sql_escape "$c")'"
+  done
+}
+
 # ----------------------------------------------------------------------------- steps
 
 step_initdb() {
@@ -223,8 +233,10 @@ step_species() {
   run_py "$SCRIPT_DIR/add/add_species.py" "${COMMON_ARGS[@]}" \
     --input_table "$table" --species_dir "$SPECIES_DIR"
   for c in "${SPECIES_ARRAY[@]}"; do
-    require_rows "Sequences of $c" \
-      "SELECT COUNT(*) FROM sequences q JOIN species s ON s.id=q.species_id WHERE s.code='$(sql_escape "$c")'"
+    require_rows "Protein coding sequences of $c" \
+      "SELECT COUNT(*) FROM sequences q JOIN species s ON s.id=q.species_id WHERE s.code='$(sql_escape "$c")' AND q.type='protein_coding'"
+    report_rows "RNA sequences of $c" \
+      "SELECT COUNT(*) FROM sequences q JOIN species s ON s.id=q.species_id WHERE s.code='$(sql_escape "$c")' AND q.type='RNA'"
   done
 }
 
@@ -234,7 +246,7 @@ per_species() {
   local c f first=true
   for c in "${SPECIES_ARRAY[@]}"; do
     f=$(species_file "$c" "$suffix")
-    if [ ! -f "$f" ]; then warn "$label: $(basename "$f") not found. Skipping $c."; continue; fi
+    if [ ! -f "$f" ]; then warn "$label: $f not found. Skipping $c."; continue; fi
     info "$label: $c"
     run_py "$SCRIPT_DIR/$script" "${COMMON_ARGS[@]}" --species_code "$c" "$opt" "$f" --first_run "$first" "$@"
     first=false
@@ -243,6 +255,12 @@ per_species() {
 
 step_descriptions() {
   per_species "Gene descriptions" cds_description.txt add/add_gene_descriptions.py --gene_descriptions
+  local c
+  for c in "${SPECIES_ARRAY[@]}"; do
+    report_rows "Genes with a description, $c" \
+      "SELECT COUNT(*) FROM sequences q JOIN species s ON s.id=q.species_id
+       WHERE s.code='$(sql_escape "$c")' AND q.description IS NOT NULL AND q.description <> ''"
+  done
 }
 
 step_interproscan() {
@@ -254,7 +272,10 @@ step_interproscan() {
                 "${c}.aa.nonStop.interpro.tsv" "${c}.aa.nonStop.interpro.tsv.gz"; do
       if [ -f "$SPECIES_DIR/$c/$cand" ]; then f="$SPECIES_DIR/$c/$cand"; break; fi
     done
-    if [ -z "$f" ]; then warn "InterProScan file not found. Skipping $c."; continue; fi
+    if [ -z "$f" ]; then
+      warn "InterProScan file not found in $SPECIES_DIR/$c/ (${c}_interproscan.tsv[.gz] or ${c}.aa.nonStop.interpro.tsv[.gz]). Skipping $c."
+      continue
+    fi
     tsv="$f"
     if [[ "$f" == *.gz ]]; then
       tsv="$WORK_DIR/${c}_interproscan.tsv"      # decompressed copy; the original is untouched
@@ -266,17 +287,17 @@ step_interproscan() {
     first=false
     if [ "$tsv" != "$f" ]; then rm -f "$tsv"; fi
   done
-  report_rows "Sequence-InterPro associations" "SELECT COUNT(*) FROM sequence_interpro"
+  report_species_assoc "InterPro associations" sequence_interpro
 }
 
 step_go() {
   per_species "GO annotation" go.txt add/add_go.py --go_tsv --annotation_source "GOs from InterProScan"
-  report_rows "Sequence-GO associations" "SELECT COUNT(*) FROM sequence_go"
+  report_species_assoc "GO associations (including extended)" sequence_go
 }
 
 step_cazymes() {
   per_species "CAZyme annotation" cazymes.txt add/add_cazymes.py --cazyme_tsv
-  report_rows "Sequence-CAZyme associations" "SELECT COUNT(*) FROM sequence_cazyme"
+  report_species_assoc "CAZyme associations" sequence_cazyme
 }
 
 step_trs() {
@@ -286,7 +307,10 @@ step_trs() {
     for cand in "${c}_list_TFs_OTRs_Orphans_Domains.txt" "${c}_list_TFs_OTRs_Orphans.txt"; do
       if [ -f "$SPECIES_DIR/$c/$cand" ]; then f="$SPECIES_DIR/$c/$cand"; break; fi
     done
-    if [ -z "$f" ]; then warn "TR associations file not found. Skipping $c."; continue; fi
+    if [ -z "$f" ]; then
+      warn "TR associations file not found in $SPECIES_DIR/$c/ (${c}_list_TFs_OTRs_Orphans_Domains.txt or ${c}_list_TFs_OTRs_Orphans.txt). Skipping $c."
+      continue
+    fi
     info "TR associations: $c"
     run_py "$SCRIPT_DIR/add/add_trs.py" "${COMMON_ARGS[@]}" --species_code "$c" --tr_associations "$f" --first_run "$first"
     first=false
@@ -298,7 +322,7 @@ step_expression() {
   for c in "${SPECIES_ARRAY[@]}"; do
     m=$(species_file "$c" expression_matrix.txt)
     a=$(species_file "$c" expression_annotation.txt)
-    if [ ! -f "$m" ]; then warn "Expression matrix not found. Skipping $c."; continue; fi
+    if [ ! -f "$m" ]; then warn "Expression matrix not found ($m). Skipping $c."; continue; fi
     [ -f "$a" ] || fail "Expression matrix found but annotation file is missing for $c: $a"
     info "Expression: $c"
     run_py "$SCRIPT_DIR/add/add_expression_data.py" "${COMMON_ARGS[@]}" \
@@ -314,7 +338,7 @@ step_te_expression() {
   for c in "${SPECIES_ARRAY[@]}"; do
     m=$(species_file "$c" te_expression_matrix.txt)
     a=$(species_file "$c" te_expression_annotation.txt)
-    [ -f "$m" ] || continue
+    if [ ! -f "$m" ]; then warn "TE expression matrix not found ($m). Skipping $c."; continue; fi
     [ -f "$a" ] || fail "TE expression matrix found but annotation file is missing for $c: $a"
     info "TE expression: $c"
     run_py "$SCRIPT_DIR/add/add_expression_data.py" "${COMMON_ARGS[@]}" \
@@ -333,7 +357,11 @@ step_specificity() {
     run_py "$SCRIPT_DIR/build/calculate_specificities.py" "${COMMON_ARGS[@]}" --species_code "$c" --first_run "$first"
     first=false
   done
-  report_rows "Expression specificities" "SELECT COUNT(*) FROM expression_specificity"
+  for c in $codes; do
+    report_rows "Expression specificities of $c" \
+      "SELECT COUNT(*) FROM expression_specificity e JOIN expression_specificity_method m ON m.id = e.method_id
+       JOIN species s ON s.id = m.species_id WHERE s.code = '$(sql_escape "$c")'"
+  done
 }
 
 # Id of the network method with the given description (latest one), empty if none
@@ -342,7 +370,7 @@ network_method_id() {
 }
 
 step_networks() {
-  local entry code file desc cdesc first=true
+  local entry code file desc cdesc id first=true
   if [ ${#NETWORKS[@]} -eq 0 ]; then warn "NETWORKS is empty. Skipping."; return 0; fi
   for entry in "${NETWORKS[@]}"; do
     IFS='|' read -r code file desc cdesc <<< "$entry"
@@ -354,7 +382,9 @@ step_networks() {
     run_py "$SCRIPT_DIR/add/add_network.py" "${COMMON_ARGS[@]}" \
       --species_code "$code" --network "$file" --description "$desc" --first_run "$first"
     first=false
-    [ -n "$(network_method_id "$desc")" ] || fail "Network '$desc' was not created."
+    id=$(network_method_id "$desc")
+    [ -n "$id" ] || fail "Network '$desc' was not created."
+    report_rows "Genes in network '$desc'" "SELECT COUNT(*) FROM expression_networks WHERE method_id = $id"
   done
 }
 
