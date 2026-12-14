@@ -69,7 +69,7 @@ python3.8 --version
 mariadb --version
 ```
 
-Install Python 3.8. It is not available in the default repositories of recent Ubuntu releases, so the [deadsnakes PPA](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) is used (check that the PPA supports your Ubuntu release):
+Install Python 3.8. Ubuntu 22.04 ships Python 3.10, and 3.8 is not available in its default repositories, so the [deadsnakes PPA](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) is used (check that the PPA supports your Ubuntu release). The `software-properties-common` package provides the `add-apt-repository` command used to add the PPA; it is often already installed, in which case `apt` just says so.
 
 ```bash
 sudo apt update
@@ -88,6 +88,21 @@ sudo mysql_secure_installation
 ```
 
 > `apache2` and `libapache2-mod-wsgi-py3` are only used in production, but `apache2-dev` is needed to build the `mod-wsgi` Python package listed in `requirements.txt`.
+
+`mysql_secure_installation` asks a few questions. Recommended answers:
+
+| Question | Answer | Why |
+|---|---|---|
+| Enter current password for root | Enter (empty) | root has no password yet |
+| Switch to unix_socket authentication | `n` | On Ubuntu, root already logs in through the socket (`sudo mariadb`) |
+| Change the root password | `n` | root stays protected by the socket; CoNekT uses its own user |
+| Remove anonymous users | `Y` | Removes accounts without a name |
+| Disallow root login remotely | `Y` | root can only log in from this machine |
+| Remove test database and access to it | `Y` | Removes a sample database open to every user |
+| Reload privilege tables now | `Y` | Applies the changes immediately |
+
+> If you already set a root password, that is fine: `sudo mariadb` keeps working without it. To check how root authenticates:
+> `sudo mariadb -e "SHOW GRANTS FOR 'root'@'localhost';"`
 
 ---
 
@@ -116,7 +131,7 @@ python --version  # Python 3.8.x
 
 The same virtual environment is used by the web application **and** by the population scripts; no second environment is needed.
 
-> In a new terminal, activate it again with `source CoNekT/bin/activate` (after `conda deactivate`, if you use Conda).
+> The activation only lasts for the current terminal session. Whenever you open a new terminal (or a new SSH session), activate it again from the repository root: `source CoNekT/bin/activate` (run `conda deactivate` first if you use Conda). The `./run` and `./run_tests.sh` scripts activate it by themselves.
 
 ---
 
@@ -130,9 +145,10 @@ Open MariaDB as root:
 sudo mariadb
 ```
 
-Create the user, the main database and the **test** database (used by the automated tests):
+Create the user, the main database and the **test** database (used by the automated tests). Replace `YOUR_DB_PASSWORD` with a password of your choice before running the block; you will use the same password in `CoNekT/config.py` (section 4).
 
 ```sql
+-- Replace YOUR_DB_PASSWORD below with your own password
 CREATE USER 'conekt_grasses_admin'@'localhost' IDENTIFIED BY 'YOUR_DB_PASSWORD';
 
 CREATE DATABASE conekt_grasses_db      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -143,14 +159,8 @@ GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT
 GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT
   ON conekt_grasses_db_test.* TO 'conekt_grasses_admin'@'localhost';
 GRANT FILE ON *.* TO 'conekt_grasses_admin'@'localhost';
-
-FLUSH PRIVILEGES;
 EXIT;
 ```
-
-> ⚠️ **Test database password:** the automated tests connect with a fixed URI defined in `CoNekT/tests/config.py`:
-> `mysql+pymysql://conekt_grasses_admin:admin@localhost/conekt_grasses_db_test`.
-> On a **development/test machine**, either use `admin` as the password, or edit `CoNekT/tests/config.py` locally (do not commit it). Never use `admin` on a production server.
 
 > **Character set:** the installation, the tests and the full population pipeline were tested with `utf8mb4` / `utf8mb4_unicode_ci`. (Earlier versions of this guide recommended `latin1` because of `sqlalchemy-migrate`; CoNekT Grasses v0.4 uses Alembic/Flask-Migrate.)
 
@@ -168,7 +178,7 @@ Large inserts (expression profiles, networks) need a bigger packet size:
 sudo nano /etc/mysql/mariadb.conf.d/50-server.cnf
 ```
 
-Add or edit, in the `[mysqld]` section:
+In the `[mysqld]` section, add the line below. The default file may contain a commented line such as `#max_allowed_packet = 1G`: lines starting with `#` have no effect, and the actual default (16M) is too small. 512M is the value tested with the full pipeline.
 
 ```ini
 max_allowed_packet = 512M
@@ -182,34 +192,55 @@ mariadb -u conekt_grasses_admin -p -e "SHOW VARIABLES LIKE 'max_allowed_packet';
 ```
 
 <details>
-<summary><b>Alternative: MariaDB from a binary tarball</b> (e.g. a newer version on a data disk)</summary>
+<summary><b>Alternative: MariaDB from a binary tarball</b> (not tested with CoNekT Grasses)</summary>
 
-Download a binary tarball from [mariadb.org/download](https://mariadb.org/download/). The example uses MariaDB 12.2.2 installed under `/data`:
+> ⚠️ **Not tested.** Only MariaDB 10.6 from the Ubuntu packages (above) was tested with CoNekT Grasses. This alternative is meant for administrators who need another MariaDB version or the database files on a separate disk; validating that version is up to you.
+>
+> It **replaces** the `apt` installation: do not use it on a machine that already has the `mariadb-server` package (the `mysql` user, port 3306 and `/etc/mysql/my.cnf` would conflict). If you follow this section, skip `mariadb-server` and `mysql_secure_installation` in section 1.
+
+The example installs MariaDB 12.2.2 under `/data`. On [mariadb.org/download](https://mariadb.org/download/), choose the version, *Linux x86_64* and the **systemd** binary tarball, and copy the download link and its SHA256 checksum.
 
 ```bash
-sudo mkdir -p /data/
-cd ~/Downloads/
+sudo apt install libaio1                      # Ubuntu 22.04 (on 24.04: libaio1t64)
+cd /tmp
+wget <download link>                          # mariadb-12.2.2-linux-systemd-x86_64.tar.gz
+sha256sum mariadb-12.2.2-linux-systemd-x86_64.tar.gz   # must match the checksum on the site
 tar xzf mariadb-12.2.2-linux-systemd-x86_64.tar.gz
+sudo mkdir -p /data
 sudo mv mariadb-12.2.2-linux-systemd-x86_64/ /data/
+```
+
+Create a system user without login, and link the installation to `/usr/local/mysql`, the path the MariaDB binaries use by default:
+
+```bash
 sudo groupadd mysql
-sudo useradd -g mysql mysql
+sudo useradd -r -g mysql -s /bin/false mysql
 sudo ln -s /data/mariadb-12.2.2-linux-systemd-x86_64/ /usr/local/mysql
 cd /usr/local/mysql
 sudo mkdir -p tmp
 sudo chown -R mysql:mysql .
 sudo ./scripts/mariadb-install-db --user=mysql
 sudo chown -R root .
-sudo chown -R mysql data
-sudo chown -R mysql:mysql tmp
+sudo chown -R mysql data tmp
 ```
 
-Create `/etc/mysql/my.cnf` using the [`my.cnf`](my.cnf) template from this repository (adjust `innodb_buffer_pool_size` to 70–80% of the RAM available to the database), then start the server:
+Create `/etc/mysql/my.cnf` from the [`my.cnf`](my.cnf) template of this repository (`sudo mkdir -p /etc/mysql` first, if the folder does not exist). Check in it:
+
+- `basedir`, `datadir`, `tmpdir` point to `/usr/local/mysql`, `/usr/local/mysql/data` and `/usr/local/mysql/tmp`;
+- `max_allowed_packet = 512M`;
+- the **same `socket`** in the `[mysqld]` and `[client]` sections (otherwise use `127.0.0.1` instead of `localhost` in `CoNekT/config.py`);
+- `innodb_buffer_pool_size`: 70–80% of the RAM only on a server dedicated to the database; much less on a machine with other work.
+
+Start MariaDB with the systemd service included in the tarball, so that it starts at boot and survives the end of the SSH session:
 
 ```bash
-sudo ./bin/mariadbd-safe --defaults-file=/etc/mysql/my.cnf --user=mysql &
+sudo cp support-files/systemd/mariadb.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mariadb
+sudo ./bin/mariadb-secure-installation        # same answers as in section 1
 ```
 
-Then continue with [3.1 User and databases](#31-user-and-databases), using `./bin/mariadb` instead of `sudo mariadb`.
+Then continue with [3.1 User and databases](#31-user-and-databases), using `sudo /usr/local/mysql/bin/mariadb` instead of `sudo mariadb` (or add `/usr/local/mysql/bin` to the `PATH`).
 
 </details>
 
@@ -253,6 +284,8 @@ mariadb -u conekt_grasses_admin -p -e "SELECT COUNT(*) FROM information_schema.t
 
 ## 5. Running the Tests
 
+The tests connect with the same user and password as `CoNekT/config.py` (section 4), to the `conekt_grasses_db_test` database created in section 3.1. To use another connection, set `CONEKT_TEST_DATABASE_URI` before running them. The tests delete all tables of that database, so its name must end with `_test`.
+
 From the repository root:
 
 ```bash
@@ -280,11 +313,23 @@ The terminal shows `Running on http://127.0.0.1:5000/`. Open that address in a b
 
 The web application is **not required** to populate the database; it is useful afterwards to check how the data was loaded. Right after installation the site is empty.
 
-**Accessing a remote server:** `flask run` only listens on the server itself. From your own computer, open an SSH tunnel and browse `http://localhost:5000`:
+### Accessing the site from another computer
 
-```bash
-ssh -N -L 5000:127.0.0.1:5000 user@server
-```
+`./run` only listens on the machine where it runs (`127.0.0.1`). To open the site from your own computer, use an SSH tunnel and browse `http://localhost:5000`:
+
+- **CoNekT runs on the server you log in to:**
+
+  ```bash
+  ssh -N -L 5000:127.0.0.1:5000 user@server
+  ```
+
+- **CoNekT runs one step further** (a VM or container inside the server): start it with `./run --host 0.0.0.0`, so that it also listens on the VM's network address, and point the tunnel to that address:
+
+  ```bash
+  ssh -N -L 5000:<VM_IP>:5000 user@server
+  ```
+
+> ⚠️ `./run` starts Flask's **development server with the debugger enabled**, which lets anyone who reaches the page run code on the machine. Use `--host 0.0.0.0` only on a machine that is not reachable from outside (such as a VM behind NAT), and never on a server. For a server, see [Production Deployment](#production-deployment-apache--mod_wsgi).
 
 ---
 
@@ -413,7 +458,9 @@ NETWORKS=(
 )
 ```
 
-Clusters are computed for every network in the list; the network id is looked up in the database automatically.
+> ⚠️ The template comes with example entries in `NETWORKS`. Replace them with the networks of the species in `SPECIES_ARRAY`. The pipeline checks the list before it starts and stops if a network file does not exist.
+
+Clusters are computed for every network in the list that does not have clusters yet; the network id is looked up in the database automatically.
 
 ### 2. Run
 
@@ -442,6 +489,8 @@ The full output of each step is written to `$LOG_DIR/pipeline_<step>.log` (defau
 | `--list` | List the steps in order |
 | `--from STEP` | Start at a given step (e.g. after fixing an error) |
 | `--only STEP` | Run a single step |
+| `--add-species` | Add new species to a populated database (see [Adding New Data](#adding-new-data)) |
+| `--force` | Allow the steps that erase data (`initdb`, `functional`, `ontologies`, `tr_families`) on a database that already has species |
 | `--verbose` | Also show the full output of the Python scripts on screen |
 | `--config FILE` | Use another configuration file |
 
@@ -454,7 +503,7 @@ If a step fails, the script shows the last lines of its log and the command to r
    After fixing the problem, resume with:  ./populate_conekt_grasses.sh --from expression
 ```
 
-> To restart from scratch, drop and re-create the database (section [3.1](#31-user-and-databases)) before running the pipeline again.
+> To restart from scratch, drop and re-create the database (section [3.1](#31-user-and-databases)) before running the pipeline again. On a database that already has species, the pipeline refuses the steps that would erase data.
 
 ### Runtime
 
@@ -473,23 +522,66 @@ Large species take much longer: the sugarcane pan-transcriptome (`Scp1`) takes *
 
 ## Adding New Data
 
-The scripts in `CoNekT/scripts/add/` (data loading) and `CoNekT/scripts/build/` (computed data) can also be run individually, with the same virtual environment. Every script describes its options with `--help`:
+There are two ways to add a species to CoNekT Grasses:
+
+- **Load everything again**: put all species, old and new, in `SPECIES_ARRAY` and run the full pipeline on an empty database (drop and re-create it, section [3.1](#31-user-and-databases)). This is the normal way to build the database for the first time, and the only way when shared data changes (new InterPro, GO or ontology files, or a new OrthoFinder run, see below). It can take days with large species such as `Scp1`.
+- **Add only the new species** with `--add-species`, described below. The species already in the database are not changed.
+
+### Adding a species with `--add-species`
+
+Before you start:
+
+1. Put the species files in `$SPECIES_DIR/<CODE>/`, named `<CODE>_<filetype>` (see [Data Preparation](#data-preparation)).
+2. Add a line for the species to `info_species.tsv` (column 2 = the species code; the line must not start with `#`).
+3. **Gene families:** the species must be in the `Orthogroups.txt` file that was used to load the database, i.e. the original OrthoFinder run must have included it. If OrthoFinder was run again to include the new species, its orthogroup numbers no longer match the families in the database: set a new `GENE_FAMILIES_DESCRIPTION` (e.g. `"OrthoFinder 2027, 6 species"`) so that a new set of families is created for all species, instead of mixing the two runs.
+4. Create a configuration file for the new species, in `CoNekT/scripts`:
+
+   ```bash
+   cd CoNekT/scripts
+   cp setup_variables.sh setup_new_species.sh
+   nano setup_new_species.sh
+   ```
+
+   Set `SPECIES_ARRAY` to the **new** species only (e.g. `SPECIES_ARRAY=( Sit )`) and leave in `NETWORKS` only the networks of the new species. Any `setup_*.sh` file is ignored by Git, as it contains the database password.
+
+Then run, inside `tmux` for long runs:
+
+```bash
+./populate_conekt_grasses.sh --config setup_new_species.sh --add-species
+```
+
+`--add-species` runs only the steps that add data of the species in `SPECIES_ARRAY` and of the networks in `NETWORKS`, in this order: `species descriptions interproscan go cazymes trs expression te_expression specificity networks families clusters counts`. If a step fails, fix the problem and resume with the command the pipeline shows (`--add-species --from <step>`).
+
+> Reference: adding *Brachypodium distachyon* (32,439 transcripts, one network) to a database with *Setaria italica* took about 27 minutes, 21 of them in `clusters`.
+
+### What the pipeline protects you from
+
+Several steps cannot simply be run again on a populated database:
+
+| Steps | When run again |
+|-------|----------------|
+| `initdb` | Re-creates all tables: **all data is lost** |
+| `functional`, `ontologies`, `tr_families` | Delete their table and load it again, which also removes the links from every species to it |
+| `interproscan`, `go`, `cazymes` | Add the same annotations again (duplicates) |
+| `clusters` | Skips networks that already have clusters |
+| `species`, `expression`, `networks` | Skip what is already in the database (they do not update it) |
+| `descriptions`, `specificity`, `trs`, `families`, `counts` | Safe: they update, replace or add only what is missing |
+
+For this reason, the pipeline:
+
+- refuses `initdb`, `functional`, `ontologies` and `tr_families` on a database that already has species (use `--force` only if you know what you are doing);
+- refuses `--add-species` if a species in `SPECIES_ARRAY` is already in the database, except when resuming with `--from`.
+
+### Running the scripts directly
+
+The pipeline only calls the scripts in `CoNekT/scripts/add/` (data loading) and `CoNekT/scripts/build/` (computed data), with arguments taken from the configuration file. They can also be run directly, for development or debugging. Each run recorded in `pipeline_<step>.log` starts with the exact command the pipeline used (with the password hidden), and every script describes its options with `--help`:
 
 ```bash
 source CoNekT/bin/activate
 CoNekT/scripts/add/add_expression_data.py --help
 ```
 
-To add a new species to an existing database, run the per-species steps for that species only, with a copy of `setup_variables.sh` where `SPECIES_ARRAY=( NEW )`:
-
-```bash
-./populate_conekt_grasses.sh --config setup_new_species.sh --only species
-./populate_conekt_grasses.sh --config setup_new_species.sh --only descriptions
-# ... interproscan, go, cazymes, expression, specificity, networks, clusters
-./populate_conekt_grasses.sh --config setup_new_species.sh --only counts
-```
-
-Step-by-step examples of each script: [Data population guide](CoNekT/docs/source/populate_conekt.md).
+Keep in mind the table above: most scripts do not replace existing data, and some duplicate it. Step-by-step examples: [Data population guide](CoNekT/docs/source/populate_conekt.md).
 
 ---
 
@@ -507,8 +599,17 @@ Build the HTML documentation with Sphinx (it uses the MyST Markdown parser, `ext
 source CoNekT/bin/activate
 cd CoNekT/docs/
 sphinx-build -b html source/ build/
-xdg-open build/index.html
+xdg-open build/index.html          # on a desktop
 ```
+
+`xdg-open` only exists on a desktop. On a server or VM without a graphical interface, serve the `build` folder and open it through an SSH tunnel (`http://localhost:8000`), as in [section 6](#accessing-the-site-from-another-computer):
+
+```bash
+python3 -m http.server 8000 --bind 127.0.0.1 --directory build   # from CoNekT/docs; Ctrl+C to stop
+ssh -N -L 8000:127.0.0.1:8000 user@server                          # on your computer
+```
+
+When there is one more hop (a VM inside the server), use `--bind 0.0.0.0` and point the tunnel to the VM address. Alternatively, copy the folder to your computer: `scp -r user@server:<repository>/CoNekT/docs/build .`
 
 Other guides:
 
@@ -516,7 +617,7 @@ Other guides:
 - [Data population guide](CoNekT/docs/source/populate_conekt.md)
 - [Alembic Migration Guide](CoNekT/docs/source/migrations.md)
 - [Running tests](CoNekT/docs/source/run_tests.md)
-- [Building the database step by step](CoNekT/docs/source/building/)
+- [Admin panel tutorials (from the original CoNekT)](CoNekT/docs/source/building/)
 
 ---
 
@@ -526,12 +627,15 @@ Other guides:
 |---------|-------------|----------|
 | Packages compile against the wrong Python, or `pip` installs outside the project | A Conda environment is active (`(base)` in the prompt) | `conda deactivate`, then `source CoNekT/bin/activate` |
 | `flask initdb`: *Could not locate a Flask application* | Command run outside `CoNekT/` | `cd CoNekT` before `flask initdb` |
-| Tests fail with `Access denied for user 'conekt_grasses_admin'` | Test DB password is not `admin`, or `conekt_grasses_db_test` does not exist | See [3.1](#31-user-and-databases) |
+| Tests fail with `Access denied for user 'conekt_grasses_admin'` | The password in `CoNekT/config.py` is wrong, or `conekt_grasses_db_test` does not exist | See [section 5](#5-running-the-tests) |
+| The database user was created with the literal password `YOUR_DB_PASSWORD`, or you need to change it | The SQL block was run without replacing the placeholder | `sudo mariadb -e "ALTER USER 'conekt_grasses_admin'@'localhost' IDENTIFIED BY 'new_password';"`, then update `CoNekT/config.py` and `DB_PASSWORD` in `setup_variables.sh` |
 | `populate_conekt_grasses.sh: Permission denied` | Execute bit lost when copying the file | `chmod +x CoNekT/scripts/populate_conekt_grasses.sh` |
 | `Configuration file not found ... setup_variables.sh` | Configuration not created | `cp setup_variables.template.sh setup_variables.sh` |
 | `max_allowed_packet` error | Packet size too small | Set `max_allowed_packet = 512M` ([3.2](#32-increase-max_allowed_packet)) |
 | `Error parsing annotation line` | Annotation line without 9/10 columns (often an empty last line) | `awk -F'\t' '{print NF}' FILE \| sort \| uniq -c` must show only 9 or 10 |
 | Expression step fails on an ontology term | PO/PECO term in the annotation file not present in `po.obo`/`peco.obo` | Fix the term, or update the ontology files and re-run `--only ontologies` |
+| `Problems in NETWORKS` before the first step | A network file in `NETWORKS` does not exist (often an example entry left from the template) | List only the networks of the species being loaded |
+| `Already in database ...` with `--add-species` | A species in `SPECIES_ARRAY` was already loaded | Remove it from `SPECIES_ARRAY`; to resume an interrupted run, use `--add-species --from <step>` |
 | `Species 'X' is in SPECIES_ARRAY but not in info_species.tsv` | Code mismatch, or the line is commented with `#` | Use the same code in the folder, the table and `SPECIES_ARRAY` |
 | Specificity results differ between installations | `scipy` missing (older `requirements.txt`): the fuzzy method silently falls back to a fixed threshold | `pip install -r requirements.txt` (includes `scipy`) |
 | Flask app does not start | `CoNekT/config.py` missing or wrong DB URI | See [section 4](#4-flask-configuration-and-database-initialization) |
@@ -545,7 +649,7 @@ Other guides:
 3. Run `./run_tests.sh` before pushing
 4. Open a Pull Request describing what changed and how it was tested
 
-Never commit credentials or local paths (`config.py`, `setup_variables.sh`, local changes to `tests/config.py`).
+Never commit credentials or local paths (`config.py`, `setup_*.sh`).
 
 ---
 
