@@ -18,9 +18,45 @@ LOGIN_ENABLED = True
 ADMIN_PASSWORD = "admin"
 ADMIN_EMAIL = "admin@web.com"
 
-# Database settings, database location and path to migration scripts
-# Will use in memory db for testing
-SQLALCHEMY_DATABASE_URI = 'mysql+pymysql://conekt_grasses_admin:admin@localhost/conekt_grasses_db_test'
+# Database settings
+# The tests use the same user, password and host as the application
+# (CoNekT/config.py), with the database name replaced by TEST_DATABASE_NAME.
+# To use another connection, set the environment variable
+# CONEKT_TEST_DATABASE_URI, e.g.
+#   export CONEKT_TEST_DATABASE_URI='mysql+pymysql://user:pass@localhost/conekt_grasses_db_test'
+# The tests drop and re-create every table, so the database name must end
+# with "_test"; any other name is refused.
+TEST_DATABASE_NAME = "conekt_grasses_db_test"
+
+
+def _test_database_uri():
+    uri = os.environ.get("CONEKT_TEST_DATABASE_URI")
+    if not uri:
+        app_config = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "config.py")
+        if not os.path.isfile(app_config):
+            raise RuntimeError(
+                "Test database not configured: create CoNekT/config.py "
+                "(see the README) or set CONEKT_TEST_DATABASE_URI."
+            )
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("conekt_app_config", app_config)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        app_uri = module.SQLALCHEMY_DATABASE_URI
+        # 'dialect://user:pass@host/database?options' -> replace only 'database'
+        base, sep, options = app_uri.partition("?")
+        uri = base.rsplit("/", 1)[0] + "/" + TEST_DATABASE_NAME + sep + options
+
+    database = uri.partition("?")[0].rsplit("/", 1)[-1]
+    if not database.endswith("_test"):
+        raise RuntimeError(
+            "Refusing to run the tests on database '%s': the tests delete all "
+            "tables, so the database name must end with '_test'." % database
+        )
+    return uri
+
+
+SQLALCHEMY_DATABASE_URI = _test_database_uri()
 SQLALCHEMY_MIGRATE_REPO = os.path.join(basedir, "migration")
 SQLALCHEMY_ECHO = False
 SQLALCHEMY_TRACK_MODIFICATIONS = False
