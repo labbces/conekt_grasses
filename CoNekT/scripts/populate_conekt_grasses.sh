@@ -506,6 +506,18 @@ trap 'echo; echo "Interrupted by user." >&2; exit 130' INT TERM
 
 db_query "SELECT 1" > /dev/null || { echo "Cannot connect to database '$DB_NAME' as '$DB_ADMIN'." >&2; exit 1; }
 
+# --add-species from the start: the species must not be in the database yet, because
+# running the annotation steps again would duplicate them (resume with --from instead)
+if $ADD_SPECIES && [ -z "$FROM_STEP" ]; then
+  existing=$(db_query "SELECT code FROM species WHERE code IN ($(species_sql_list)) ORDER BY code" | tr '\n' ' ')
+  if [ -n "${existing// /}" ]; then
+    echo "Already in database '$DB_NAME': $existing" >&2
+    echo "Adding a species again would duplicate its annotations. Remove it from SPECIES_ARRAY," >&2
+    echo "or, to resume an interrupted run, use --add-species --from <step>." >&2
+    exit 1
+  fi
+fi
+
 # Steps that erase data are refused on a database that already has species
 species_in_db=$(db_query "SELECT COUNT(*) FROM species" 2>/dev/null) || species_in_db=0
 if [ "${species_in_db:-0}" -gt 0 ] && ! $FORCE; then
