@@ -284,7 +284,7 @@ def complex_test_scenario(database, test_species):
 ## Configuration Files and Test System
 
 ### pytest.ini
-**Location**: `tests/pytest.ini`
+**Location**: `CoNekT/pytest.ini`
 
 **What it is**: Main pytest configuration file that controls how tests are executed.
 
