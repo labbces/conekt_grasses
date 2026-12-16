@@ -192,30 +192,32 @@ mariadb -u conekt_grasses_admin -p -e "SHOW VARIABLES LIKE 'max_allowed_packet';
 ```
 
 <details>
-<summary><b>Alternative: MariaDB from a binary tarball</b> (not tested with CoNekT Grasses)</summary>
+<summary><b>Alternative: MariaDB from a binary tarball</b> (e.g. a newer version on a data disk)</summary>
 
-> ⚠️ **Not tested.** Only MariaDB 10.6 from the Ubuntu packages (above) was tested with CoNekT Grasses. This alternative is meant for administrators who need another MariaDB version or the database files on a separate disk; validating that version is up to you.
+> Tested with **MariaDB 12.2.2** on Ubuntu 22.04 (installation, `flask initdb` and the automated tests). Using another version is up to you.
 >
-> It **replaces** the `apt` installation: do not use it on a machine that already has the `mariadb-server` package (the `mysql` user, port 3306 and `/etc/mysql/my.cnf` would conflict). If you follow this section, skip `mariadb-server` and `mysql_secure_installation` in section 1.
+> This **replaces** the `apt` installation: do not use it on a machine that already has the `mariadb-server` package (the `mysql` user and port 3306 would conflict). In section 1, skip `mariadb-server` and `mysql_secure_installation`, but install the other packages (including `libmysqlclient-dev`).
 
-The example installs MariaDB 12.2.2 under `/data`. On [mariadb.org/download](https://mariadb.org/download/), choose the version, *Linux x86_64* and the **systemd** binary tarball, and copy the download link and its SHA256 checksum.
+Download the **systemd** binary tarball and its checksum list from the MariaDB archive, check it and move it to `/data`:
 
 ```bash
 sudo apt install libaio1                      # Ubuntu 22.04 (on 24.04: libaio1t64)
+V=12.2.2                                      # MariaDB version
 cd /tmp
-wget <download link>                          # mariadb-12.2.2-linux-systemd-x86_64.tar.gz
-sha256sum mariadb-12.2.2-linux-systemd-x86_64.tar.gz   # must match the checksum on the site
-tar xzf mariadb-12.2.2-linux-systemd-x86_64.tar.gz
+wget https://archive.mariadb.org/mariadb-$V/bintar-linux-systemd-x86_64/mariadb-$V-linux-systemd-x86_64.tar.gz \
+     https://archive.mariadb.org/mariadb-$V/bintar-linux-systemd-x86_64/sha256sums.txt
+sha256sum -c sha256sums.txt                   # must show: mariadb-...tar.gz: OK
+tar xzf mariadb-$V-linux-systemd-x86_64.tar.gz
 sudo mkdir -p /data
-sudo mv mariadb-12.2.2-linux-systemd-x86_64/ /data/
+sudo mv mariadb-$V-linux-systemd-x86_64/ /data/
 ```
 
-Create a system user without login, and link the installation to `/usr/local/mysql`, the path the MariaDB binaries use by default:
+Create a system user without login, link the installation to `/usr/local/mysql` (the path the MariaDB binaries use by default) and create the system tables:
 
 ```bash
 sudo groupadd mysql
 sudo useradd -r -g mysql -s /bin/false mysql
-sudo ln -s /data/mariadb-12.2.2-linux-systemd-x86_64/ /usr/local/mysql
+sudo ln -s /data/mariadb-$V-linux-systemd-x86_64/ /usr/local/mysql
 cd /usr/local/mysql
 sudo mkdir -p tmp
 sudo chown -R mysql:mysql .
@@ -224,23 +226,33 @@ sudo chown -R root .
 sudo chown -R mysql data tmp
 ```
 
-Create `/etc/mysql/my.cnf` from the [`my.cnf`](my.cnf) template of this repository (`sudo mkdir -p /etc/mysql` first, if the folder does not exist). Check in it:
+Copy the [`my.cnf`](my.cnf) template of this repository to **`/etc/my.cnf`** and adjust `innodb_buffer_pool_size` (marked `ADJUST`: 70–80% of the RAM only on a server dedicated to the database, much less on a machine with other work):
 
-- `basedir`, `datadir`, `tmpdir` point to `/usr/local/mysql`, `/usr/local/mysql/data` and `/usr/local/mysql/tmp`;
-- `max_allowed_packet = 512M`;
-- the **same `socket`** in the `[mysqld]` and `[client]` sections (otherwise use `127.0.0.1` instead of `localhost` in `CoNekT/config.py`);
-- `innodb_buffer_pool_size`: 70–80% of the RAM only on a server dedicated to the database; much less on a machine with other work.
+```bash
+sudo cp <repository>/my.cnf /etc/my.cnf
+sudo nano /etc/my.cnf
+```
 
-Start MariaDB with the systemd service included in the tarball, so that it starts at boot and survives the end of the SSH session:
+> Use `/etc/my.cnf`, not `/etc/mysql/my.cnf`: on Ubuntu, the latter belongs to the `mysql-common` package (installed with `libmysqlclient-dev`) and is a link to another file. Do not add `skip_name_resolve`: CoNekT connects through TCP (`127.0.0.1`), which would then no longer match the `conekt_grasses_admin@localhost` account (error 1130, *Host '127.0.0.1' is not allowed*).
+
+Start MariaDB with the systemd service included in the tarball, so that it starts at boot, and secure it:
 
 ```bash
 sudo cp support-files/systemd/mariadb.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now mariadb
-sudo ./bin/mariadb-secure-installation        # same answers as in section 1
+sudo ./bin/mariadb-secure-installation        # same questions and answers as in section 1
 ```
 
-Then continue with [3.1 User and databases](#31-user-and-databases), using `sudo /usr/local/mysql/bin/mariadb` instead of `sudo mariadb` (or add `/usr/local/mysql/bin` to the `PATH`).
+Warnings about `max_open_files` and `table_cache` in the log are harmless (MariaDB lowers the values to the limit of the service).
+
+Add the MariaDB programs to the `PATH` of every user. This is **required**: the population pipeline calls the `mariadb` client. The folder goes at the **end** of the `PATH`, so that `pip` keeps using the `mysql_config` of `libmysqlclient-dev` when it builds `mysqlclient`:
+
+```bash
+echo 'export PATH="$PATH:/usr/local/mysql/bin"' | sudo tee /etc/profile.d/mariadb-tarball.sh
+```
+
+Log out and in again, check with `which mariadb` (expected: `/usr/local/mysql/bin/mariadb`), then continue with [3.1 User and databases](#31-user-and-databases). The `max_allowed_packet = 512M` of section 3.2 is already in the template.
 
 </details>
 
@@ -511,10 +523,10 @@ Measured on a desktop (Ubuntu 22.04) with one species, *Setaria italica* (34,584
 
 | Step | Time |
 |------|------|
-| functional data, ontologies, species, annotations, expression, specificity, network | ~6 min |
-| gene families (`Orthogroups.txt` with all species) | ~21 min |
-| co-expression clusters (HCCA, one network) | ~15 min |
-| **Total** | **~42 min** |
+| functional data, ontologies, species, annotations, expression, specificity, network | ~6.5 min |
+| gene families (`Orthogroups.txt` with all species) | ~10 s |
+| co-expression clusters (HCCA, one network) | ~16 min |
+| **Total** | **~22 min** |
 
 Large species take much longer: the sugarcane pan-transcriptome (`Scp1`) takes **24–72 hours**.
 
@@ -629,6 +641,7 @@ Other guides:
 | `flask initdb`: *Could not locate a Flask application* | Command run outside `CoNekT/` | `cd CoNekT` before `flask initdb` |
 | Tests fail with `Access denied for user 'conekt_grasses_admin'` | The password in `CoNekT/config.py` is wrong, or `conekt_grasses_db_test` does not exist | See [section 5](#5-running-the-tests) |
 | The database user was created with the literal password `YOUR_DB_PASSWORD`, or you need to change it | The SQL block was run without replacing the placeholder | `sudo mariadb -e "ALTER USER 'conekt_grasses_admin'@'localhost' IDENTIFIED BY 'new_password';"`, then update `CoNekT/config.py` and `DB_PASSWORD` in `setup_variables.sh` |
+| `Host '127.0.0.1' is not allowed to connect to this MariaDB server` (error 1130) | `skip_name_resolve` in the MariaDB configuration: the TCP connection from `127.0.0.1` no longer matches the `@localhost` account | Remove `skip_name_resolve` and restart MariaDB |
 | `populate_conekt_grasses.sh: Permission denied` | Execute bit lost when copying the file | `chmod +x CoNekT/scripts/populate_conekt_grasses.sh` |
 | `Configuration file not found ... setup_variables.sh` | Configuration not created | `cp setup_variables.template.sh setup_variables.sh` |
 | `max_allowed_packet` error | Packet size too small | Set `max_allowed_packet = 512M` ([3.2](#32-increase-max_allowed_packet)) |
