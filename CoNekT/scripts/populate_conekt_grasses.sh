@@ -130,8 +130,12 @@ run_py() {
 
 # Runs a MariaDB query with the pipeline credentials (read from a private temporary
 # file, so the password does not appear on the command line). No headers.
+# MariaDB client: 'mariadb' (the 'mysql' name is deprecated in MariaDB 11+ and prints a
+# warning on every call), or 'mysql' on older installations
+MYSQL_CLIENT=$(command -v mariadb || command -v mysql || true)
+
 db_query() {
-  mysql --defaults-extra-file="$MYSQL_CNF" -N -s -e "$1"
+  "$MYSQL_CLIENT" --defaults-extra-file="$MYSQL_CNF" -N -s -e "$1"
 }
 
 # Escapes a value for use inside a single-quoted SQL string
@@ -552,6 +556,7 @@ on_exit() {
 trap on_exit EXIT
 trap 'echo; echo "Interrupted by user." >&2; exit 130' INT TERM
 
+[ -n "$MYSQL_CLIENT" ] || { echo "MariaDB client not found ('mariadb' or 'mysql'). Install it or add its folder to PATH." >&2; exit 1; }
 db_query "SELECT 1" > /dev/null || { echo "Cannot connect to database '$DB_NAME' as '$DB_ADMIN'." >&2; exit 1; }
 
 # --add-species from the start: the species must not be in the database yet, because
