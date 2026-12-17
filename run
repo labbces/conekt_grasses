@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-
-cd CoNekT/
+# Starts the CoNekT Grasses development server (Flask, with the debugger enabled).
+# For testing only: never make it reachable from a network (see the README).
+#
+# Usage: ./run [options of 'flask run'], e.g.
+#   ./run                        # http://127.0.0.1:5000, only from this machine
+#   ./run --host 0.0.0.0         # reachable from other machines (e.g. a VM host)
+#   ./run --port 5001            # another port
+set -e
+cd "$(dirname "$0")/CoNekT"
 source bin/activate
 export FLASK_APP=run.py
 export FLASK_ENV=development
-flask run
+exec flask run "$@"

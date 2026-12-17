@@ -22,16 +22,14 @@ CoNekT Grasses uses **pytest** as testing framework with complete coverage of sy
 
 2. **Test Database Configured**:
    ```bash
-   mysql -u root -p
-   
-   CREATE DATABASE conekt_grasses_db_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
-   
-   GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT on conekt_grasses_db_test.* TO 'conekt_grasses_admin'@'localhost'
-
-   GRANT FILE on *.* TO 'conekt_grasses_admin'@'localhost'
-
-   FLUSH PRIVILEGES
+   sudo mariadb
    ```
+   ```sql
+   CREATE DATABASE conekt_grasses_db_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+   GRANT INDEX, CREATE, DROP, SELECT, UPDATE, DELETE, ALTER, EXECUTE, INSERT
+     ON conekt_grasses_db_test.* TO 'conekt_grasses_admin'@'localhost';
+   ```
+   The tests connect with the user and password of `CoNekT/config.py` (see below).
 
 3. **Test Dependencies** (already in requirements.txt):
    ```bash
@@ -227,7 +225,7 @@ The system uses **pytest markers** to categorize tests:
 |------|---------|-------|
 | `tests/website_test.py` | Web route tests | 113 |
 | `tests/build_test.py` | Data loading tests | 14 |
-| `tests/conf_test.py` | Shared fixtures | - |
+| `tests/conftest.py` | Shared fixtures | - |
 | `tests/config.py` | Test configuration | - |
 | `tests/results/` | Test results and logs | - |
 
@@ -243,8 +241,10 @@ The system uses **pytest markers** to categorize tests:
 ### Test Database Configuration
 **File**: `tests/config.py`
 - Isolated configuration for test environment
-- Connection string: `conekt_grasses_db_test` database
-- CSRF disabled, DEBUG enabled
+- Database: user, password and host are read from `CoNekT/config.py`; only the database name is
+  replaced by `conekt_grasses_db_test`. To use another connection, set `CONEKT_TEST_DATABASE_URI`
+- The tests delete all tables of that database, so a database name not ending in `_test` is refused
+- CSRF disabled, DEBUG disabled
 
 ### Test Results Directory
 **Location**: `tests/results/`

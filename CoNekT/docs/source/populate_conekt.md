@@ -1,112 +1,136 @@
 # CoNekT Grasses Data Population Guide
 
+The recommended way to populate the database is the pipeline script
+`CoNekT/scripts/populate_conekt_grasses.sh`, described in the repository
+`README.md` (section *Populating the Database*). It runs all the steps below in the right
+order, checks the database after each step and can resume from a failed step (`--from STEP`).
+
+To add a species to a populated database, use `populate_conekt_grasses.sh --add-species`
+(section *Adding New Data* of the `README.md`).
+
+This page shows how to run each script individually, for development or debugging. Before running a
+script on a populated database, check what it does when its data is already there:
+
+| Scripts | When run again |
+|---------|----------------|
+| `add_functional_data.py`, `add_ontologies.py`, `add_trs.py --tr_families` | Delete their table and load it again, which also removes the links from every species to it |
+| `add_interproscan.py`, `add_go.py`, `add_cazymes.py`, `calculate_clusters.py` | Add the same data again (duplicates) |
+| `add_species.py`, `add_expression_data.py` | Skip what is already in the database (they do not update it) |
+| `add_network.py`, `add_te_classes.py`, `add_tedistills.py` | Stop with an error if the method already exists |
+| `add_gene_descriptions.py`, `calculate_specificities.py`, `add_trs.py --tr_associations`, `add_gene_families.py`, `update_counts.py` | Safe: they update, replace or add only what is missing |
+
 ## Prerequisites
-Before populating CoNekT Grasses, you must initialize the MariaDB database to ensure that the necessary table structures are created. Follow the instructions in the `connect_mysql.md` file up to the "Running the database migrations" step.
 
-## Setting Up the Virtual Environment
-CoNekT requires a separate Python virtual environment for data population due to differences in Python versions. To create and activate the `Populate_CoNekT` virtual environment, execute the following commands:
-
-```bash
-deactivate  # Deactivate any existing virtual environment
-cd CoNekT/scripts/
-virtualenv --python=python3.10 Populate_CoNekT
-source Populate_CoNekT/bin/activate
-```
-
-Now that the environment is active, we will install the necessary requirements:
+* MariaDB and `CoNekT/config.py` configured, and the tables created with `flask initdb`
+  ([Database setup](conekt_grasses_mariadb.md)).
+* The project virtual environment active. The population scripts use the **same** environment as
+  the web application:
 
 ```bash
-pip install -r requirements.txt
+source CoNekT/bin/activate
 ```
 
-## Running the Population Scripts
-After activating the virtual environment, to populate CoNekT Grasses you may use the `populate_conekt_grasses.sh` for automatically running all scripts necessary to add your data, in the proper order. It is crutial to keep the first variables of this script up to date with your corresponding paths and species.
-
-Additionally, you can run them separetely by navigating to the `add` directory and to executing the step-by-step scripts for populating CoNekT.
-
-For supplemental script options and requirements, use the help (-h) command.
-
-### 1. Adding Ontology Data
-Before inserting other data, start by adding general ontology data using the `add_ontologies.py` script. This step incorporates:
-- **Plant Ontology (PO)**
-- **Plant Experimental Conditions Ontology (PECO)**
-
-These ontologies need to be inserted only once unless an update is required.
+All scripts accept `--help`. They share the database and logging options, which can be kept in a
+shell variable:
 
 ```bash
-python3 add_ontologies.py --plant_ontology ../../../../datatest/plant-ontology.txt --plant_e_c_ontology ../../../../datatest/peco.tsv --db_admin conekt_grasses_admin --db_name conekt_grasses_db
+DBA="--db_admin conekt_grasses_admin --db_name conekt_grasses_db --db_password YOUR_DB_PASSWORD --logdir logs_populate"
+D=/path/to/data          # your data directory
+S=CoNekT/scripts         # scripts directory
 ```
-### 2. Adding Functional Data
-Next, use the `add_functional_data.py` script to add functional data. This step requires:
-- **InterPro** (GO format: `go.obo`)
-- **CAZyme Database** (TXT format)
-- **Gene Ontology Files** (`go.obo` format)
 
-It is not necessary to insert all three files at the same time. If any of these datasets have already been added, you may insert the remaining ones separately.
+## 1. Reference data (once per database)
+
+Functional data — InterPro, Gene Ontology and CAZy families:
 
 ```bash
-python3 add_functional_data.py --interpro_xml ../../../../datatest/interpro.xml/interpro.xml --gene_ontology_obo ../../../../datatest/go.obo --cazyme ../../../../datatest/CAZyDB.08062022.fam-activities.txt --db_admin conekt_grasses_admin --db_name conekt_grasses_db
+$S/add/add_functional_data.py $DBA \
+  --interpro_xml "$D/Functional Data/interpro.xml" \
+  --gene_ontology_obo "$D/Functional Data/go.obo" \
+  --cazyme "$D/Functional Data/CAZyDB.08062022.fam-activities.txt"
 ```
 
-*Observation: In this script, if you insert one of the files incorectly, you must delete the wrong files from the database. If you put incorrect information about the file's path, then you may add only the arguments of those files, otherwise you will experience an overlap error.*
+Ontologies — Plant Ontology and PECO, **in OBO format**
+(`http://purl.obolibrary.org/obo/po.obo`, `http://purl.obolibrary.org/obo/peco.obo`):
 
-### 3. Adding Species Information
-To add species data, first create a tab-separated values (TSV) or TXT file containing the following columns (if you would like to add a header, please comment it's line):
+```bash
+$S/add/add_ontologies.py $DBA --plant_ontology $D/Ontology/po.obo --plant_e_c_ontology $D/Ontology/peco.obo
+```
 
-- `Species_name`
-- `Code`
-- `Source`
-- `Genome_Transcriptome_version`
-- `DOI`
-- `CDS_file`
-- `RNA_file`
+Optional: transcription regulator families and TE classes:
 
-Then, proceed with adding functional information for the species using the following scripts:
+```bash
+$S/add/add_trs.py $DBA --tr_families "$D/Functional Data/TRs/RulesFull_Jennifer_JEIN_05122024.txt"
+$S/add/add_te_classes.py $DBA --te_classes "$D/Transposable Elements/TE_Classes.tsv" --description "TE Classes v0.4"
+```
 
-- `add_cazymes.py`
-	```bash
-	python3 add_cazymes.py --cazyme_tsv ../../../../datatest/sorghum/Sbi_cazymes.txt --species_code Sbi --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
-	
-- `add_go.py`
-	```bash
-	python3 add_go.py --go_tsv ../../../../datatest/sorghum/Sbi_go.txt --species_code Sbi --annotation_source ../../../../datatest/sorghum/Sbi_interproscan.tsv --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
-	
-- `add_interproscan.py`
-	```bash
-	python3 add_interproscan.py --interproscan_tsv ../../../../datatest/sorghum/Sbi_interproscan.tsv --species_code Sbi --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
+These scripts load data shared by all species. `add_functional_data.py`, `add_ontologies.py` and
+`add_trs.py --tr_families` empty their tables before inserting: on a populated database, this also
+removes the annotations of every species. Run them only on an empty database.
 
-At this stage, data is structured specifically for the species being added.
+## 2. Species
 
-### 4. Adding Species Data
-Further species-related information can be added using these scripts:
+`info_species.tsv` is tab-separated with 5 columns (`Species_name`, `Code`, `Source`,
+`Genome_Transcriptome_version`, `DOI`); the older 7-column format is also accepted. FASTA files are
+read from `<species_dir>/<CODE>/<CODE>_cds.fa` and `<CODE>_rnas.fa`
+(and `<CODE>_te_copies.fa`, if present).
 
-- `add_gene_description.py`
-	```bash
-	python3 add_gene_descriptions.py --species_code Sbi --gene_description ../../../../datatest/sorghum/Sbi_cds_description.txt --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
-	
-- `add_gene_families.py`
-	```bash
-	python3 add_gene_families.py --orthogroups ../../../../datatest/Orthogroups.txt --description OrthoFinder2_CoNekTv0.3_sbi --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
-	
-- `add_gene_trees.py`
-	(command example)
+```bash
+$S/add/add_species.py $DBA --input_table $D/Species/info_species.tsv --species_dir $D/Species
+```
 
-### 5. Adding Expression and Network Data
-Finally, integrate expression and network data using:
+## 3. Per-species annotation
 
-- `add_expression_data.py`
-	```bash
-	python3 add_gene_descriptions.py --species_code Sbi --gene_descriptions ../../../../datatest/sorghum/Sbi_cds_description.txt --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
-	
-- `add_network.py`
-	```bash
-	python3 add_network.py --network ../../../../datatest/sorghum/Sbi_network_v0_2_Xmeeting.txt --species_code Sbi --hrr_score_threshold 30 --description Sorghum_bicolor_coexpression_network_v02_X_meeting_2023 --db_admin conekt_grasses_admin --db_name conekt_grasses_db
-	```
+```bash
+C=Sit; P=$D/Species/$C
+$S/add/add_gene_descriptions.py $DBA --species_code $C --gene_descriptions $P/${C}_cds_description.txt
+$S/add/add_interproscan.py      $DBA --species_code $C --interproscan_tsv $P/${C}_interproscan.tsv
+$S/add/add_go.py                $DBA --species_code $C --go_tsv $P/${C}_go.txt --annotation_source "GOs from InterProScan"
+$S/add/add_cazymes.py           $DBA --species_code $C --cazyme_tsv $P/${C}_cazymes.txt
+$S/add/add_trs.py               $DBA --species_code $C --tr_associations $P/${C}_list_TFs_OTRs_Orphans_Domains.txt   # optional
+```
 
-By following these steps, you will successfully populate CoNekT Grasses with the necessary data for further analysis.
+`add_interproscan.py` expects an uncompressed TSV (`gunzip -c file.tsv.gz > file.tsv`).
+
+## 4. Expression
+
+See the README for the format of the annotation file (9 or 10 columns; `Replicate` must be an
+integer; `PO_anatomy` is required; PO/PECO terms must exist in the loaded ontologies).
+
+```bash
+$S/add/add_expression_data.py $DBA --species_code $C \
+  --expression_matrix $P/${C}_expression_matrix.txt --sample_annotation $P/${C}_expression_annotation.txt
+$S/build/calculate_specificities.py $DBA --species_code $C
+```
+
+`calculate_specificities.py` uses `scipy` for its default (fuzzy) method; it is included in
+`requirements.txt`.
+
+## 5. Co-expression networks and clusters
+
+```bash
+$S/add/add_network.py $DBA --species_code $C --network $P/${C}_network.txt --description "My network"
+ID=$(mariadb -N -u conekt_grasses_admin -p conekt_grasses_db -e "SELECT id FROM expression_network_methods WHERE description='My network'")
+$S/build/calculate_clusters.py $DBA --network_method_id $ID --description "My network clusters"
+```
+
+## 6. Gene families and TEdistills
+
+`add_gene_families.py` only creates families with at least one gene loaded in the database
+(`--include-empty` creates all of them) and only links genes that have no family of that method yet,
+so it can be run again after adding a species. The species must be in the `Orthogroups.txt` file; if
+OrthoFinder is run again, use a new `--description`, as the orthogroup numbers change.
+
+```bash
+$S/add/add_gene_families.py $DBA --orthogroups "$D/Comparative Genomics/Orthogroups.txt" --description "OrthoFinder Gene Families v0.3"
+$S/add/add_tedistills.py $DBA --sequences "$D/Transposable Elements/distilledTE.flTE.iter56.fa" \
+  --species_dir $D/Species --description "TEdistill Consense Sequences v0.4"     # optional
+```
+
+## 7. Update counts
+
+Always run this last, after adding or changing data:
+
+```bash
+$S/build/update_counts.py $DBA
+```

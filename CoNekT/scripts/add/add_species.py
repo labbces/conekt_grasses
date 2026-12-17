@@ -361,10 +361,17 @@ try:
 	species_file = open(args.species_file, 'r')
 
 	for line in species_file:
-		if line.startswith("#"):
+		if line.startswith("#") or not line.strip():
 			continue
-		line = line.rstrip()
-		name, code, genome_source, genome_version, doi = line.split("\t")
+		line = line.rstrip("\r\n")
+		# Accepts the 5-column format (name, code, source, version, DOI) and the
+		# legacy 7-column format (+ CDS_file, RNA_file). Extra columns are ignored:
+		# FASTA paths are built from --species_dir and the species code.
+		fields = [f.strip() for f in line.split("\t")]
+		if len(fields) < 5:
+			logger.warning(f"Skipping malformed line in species file (expected at least 5 tab-separated columns, got {len(fields)}): {line}")
+			continue
+		name, code, genome_source, genome_version, doi = fields[:5]
 
 		logger.info(f"Inserting species '{name}' data  ===============================================")
 		
@@ -379,7 +386,7 @@ try:
 				continue  # antes de fechar a sessão, então use try/finally para fechar
 
 			# add literature
-			if doi != '-':
+			if doi and doi != '-':
 				literature_id = add_literature(doi, session)
 				time.sleep(3)
 			else:

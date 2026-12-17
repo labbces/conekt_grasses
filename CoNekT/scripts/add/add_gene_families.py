@@ -33,6 +33,10 @@ parser.add_argument('--db_password', type=str, metavar='DB password',
                     dest='db_password',
                     help='The database password',
                     required=False)
+parser.add_argument('--include-empty', action='store_true',
+                    dest='include_empty',
+                    help='Also create families without any gene loaded in the database '
+                         '(by default only families with at least one loaded gene are created)')
 parser.add_argument('--logdir', type=str, metavar='Log diretory',
                     dest='log_dir',
                     help='The directory containing temporary populate logs',
@@ -53,150 +57,131 @@ args = parser.parse_args()
 db_password = args.db_password if args.db_password else getpass.getpass("Enter the database password: ")
 
 
-def add_family_method(description):
+BATCH_FAMILIES = 2000
+
+
+def get_or_create_method(description):
     """
-    Add a new GeneFamilyMethod to the database.
+    Returns the id of the GeneFamilyMethod with this description, creating it if needed.
+    Re-using an existing method allows the same Orthogroups.txt to be loaded again after
+    new species were added to the database.
     """
-    logger.info(f"Adding GeneFamilyMethod: {description}")
+    gfm = GeneFamilyMethod.__table__
+    row = session.execute(select([gfm.c.id]).where(gfm.c.method == description)).fetchone()
+    if row:
+        logger.info(f"Gene family method '{description}' already exists (id {row.id}): "
+                    f"adding only the families and genes that are not loaded yet.")
+        return row.id
 
-    with engine.connect() as conn:
-        logger.debug(f"🔍 Checking if GeneFamilyMethod '{description}' already exists...")
-        stmt = select([GeneFamilyMethod]).where(GeneFamilyMethod.__table__.c.method == description)
-        result = conn.execute(stmt).fetchone()
+    result = session.execute(gfm.insert().values(method=description))
+    session.commit()
+    method_id = result.inserted_primary_key[0]
+    logger.info(f"Created gene family method '{description}' (id {method_id}).")
+    return method_id
 
-        if result:
-            logger.warning(f"⚠️ Gene family method '{description}' already exists in the database")
-            exit(1)
 
-    try:
-        logger.debug(f"📝 Inserting new GeneFamilyMethod: {description}")
-        session.add(GeneFamilyMethod(method=description))
+def add_families_from_orthofinder(filename, description, include_empty=False):
+    """
+    Adds gene families from an OrthoFinder Orthogroups.txt file.
+
+    The step can be run again with the same file (e.g. after adding a species):
+      - families that already exist for this method are re-used (matched by name);
+      - only genes that do not belong yet to a family of this method are linked;
+      - families without any gene loaded in the database are not created,
+        unless include_empty is True.
+    """
+    gf = GeneFamily.__table__
+    sf = SequenceFamilyAssociation.__table__
+    seq = Sequence.__table__
+
+    logger.info(f"📂 Processing OrthoFinder file: {filename}")
+    method_id = get_or_create_method(description)
+
+    existing = {row.name: row.id for row in
+                session.execute(select([gf.c.name, gf.c.id]).where(gf.c.method_id == method_id))}
+    logger.info(f"Families already in the database for this method: {len(existing)}")
+
+    assigned = {row.sequence_id for row in session.execute(
+        select([sf.c.sequence_id])
+        .select_from(sf.join(gf, sf.c.gene_family_id == gf.c.id))
+        .where(gf.c.method_id == method_id))}
+    logger.info(f"Genes already linked to a family of this method: {len(assigned)}")
+
+    gene_hash = {}
+    for row in session.execute(select([seq.c.name, seq.c.id]).where(seq.c.type == 'protein_coding')):
+        if row.id not in assigned:
+            gene_hash[row.name.lower()] = row.id
+    logger.info(f"Protein coding genes to assign: {len(gene_hash)}")
+    del assigned
+
+    stats = defaultdict(int)
+    new_families = []       # rows to insert in gene_families
+    new_members = {}        # family name -> sequence ids (new families)
+    associations = []       # (family id, sequence id) for families that already exist
+
+    def flush():
+        if new_families:
+            session.execute(gf.insert(), new_families)
+            names = [f['name'] for f in new_families]
+            for row in session.execute(select([gf.c.name, gf.c.id]).where(gf.c.name.in_(names))):
+                existing[row.name] = row.id
+                associations.extend((row.id, s) for s in new_members[row.name])
+            stats['families_created'] += len(new_families)
+        if associations:
+            session.execute(sf.insert(), [{'gene_family_id': f, 'sequence_id': s} for f, s in associations])
+            stats['associations'] += len(associations)
         session.commit()
-        logger.debug("✅ GeneFamilyMethod committed successfully.")
-    except Exception as e:
-        session.rollback()
-        print_log_error(logger, e)
-        exit(1)
-
-
-def add_families(families, family_members):
-    """
-    Adds gene families and their member sequences to the database.
-    """
-    logger.debug(f"🧩 Adding {len(families)} gene families...")
-
-    for i, f in enumerate(families):
-        session.add(f)
-        if i > 0 and i % 400 == 0:
-            logger.debug(f"📦 Committing batch of {i} families...")
-            try:
-                session.commit()
-            except Exception as e:
-                session.rollback()
-                print_log_error(logger, e)
-                exit(1)
+        new_families.clear()
+        new_members.clear()
+        associations.clear()
 
     try:
-        session.commit()
-        logger.debug("✅ All families committed successfully.")
-    except Exception as e:
-        session.rollback()
-        print_log_error(logger, e)
-        exit(1)
-
-    for i, f in enumerate(families):
-        logger.debug(f"🔗 Linking sequences to family {f.name} (ID pending DB)...")
-        with engine.connect() as conn:
-            stmt = select([Sequence]).where(Sequence.__table__.c.id.in_(list(family_members[f.name])))
-            family_sequences = conn.execute(stmt).fetchall()
-            logger.debug(f"   ↳ Found {len(family_sequences)} sequences for family {f.name}")
-
-        for member in family_sequences:
-            association = SequenceFamilyAssociation(sequence_id=member.id, gene_family_id=f.id)
-            session.add(association)
-
-            if i > 0 and i % 400 == 0:
-                logger.debug(f"📦 Committing batch of {i} associations...")
-                try:
-                    session.commit()
-                except Exception as e:
-                    session.rollback()
-                    print_log_error(logger, e)
-                    exit(1)
-
-        del family_sequences
-
-    try:
-        session.commit()
-        logger.debug("✅ All sequence-family associations committed successfully.")
-    except Exception as e:
-        session.rollback()
-        print_log_error(logger, e)
-        exit(1)
-
-
-def add_families_from_orthofinder(filename, description):
-    """
-    Add gene families from OrthoFinder output file.
-    """
-    try:
-        logger.info(f"📂 Processing OrthoFinder file: {filename}")
-        add_family_method(description)
-
-        with engine.connect() as conn:
-            stmt = select([GeneFamilyMethod]).where(GeneFamilyMethod.__table__.c.method == description)
-            method = conn.execute(stmt).fetchone()
-            logger.debug(f"✅ Using GeneFamilyMethod ID {method.id} for families.")
-
-        gene_hash = {}
-        logger.debug("🔍 Loading protein coding sequences from DB...")
-        with engine.connect() as conn:
-            stmt = select([Sequence.__table__.c.name, Sequence.__table__.c.id]).where(Sequence.__table__.c.type == 'protein_coding')
-            all_sequences = conn.execute(stmt).fetchall()
-            logger.debug(f"✅ Loaded {len(all_sequences)} protein coding sequences.")
-
-        for sequence in all_sequences:
-            gene_hash[sequence.name.lower()] = sequence
-        del all_sequences
-
-        families = set()
-        family_members = defaultdict(set)
-
-        logger.debug(f"📖 Reading orthogroups from {filename}...")
         with open(filename, "r") as f_in:
-            line_count = 0
-            for line in f_in:
-                line_count += 1
-                if len(families) >= 2000:
-                    logger.debug(f"📦 Reached 2000 families, committing batch...")
-                    add_families(families, family_members)
-                    families = set()
-                    family_members = defaultdict(set)
+            for line_count, line in enumerate(f_in, start=1):
+                line = line.strip()
+                if not line:
+                    continue
 
-                orthofinder_id, *parts = line.strip().split()
+                orthofinder_id, *parts = line.split()
                 orthofinder_id = orthofinder_id.rstrip(':')
+                name = orthofinder_id.replace('OG', 'OG_%02d_' % method_id)
 
-                new_family = GeneFamily(name=orthofinder_id.replace('OG', f'OG_%02d_' % method.id))
-                new_family.original_name = orthofinder_id
-                new_family.method_id = method.id
-                families.add(new_family)
-
+                members = []
                 for p in parts:
-                    if p.lower() in gene_hash:
-                        family_members[new_family.name].add(gene_hash[p.lower()][1])
-                        del gene_hash[p.lower()]
+                    sequence_id = gene_hash.pop(p.lower(), None)
+                    if sequence_id is not None:
+                        members.append(sequence_id)
 
-                if line_count % 5000 == 0:
+                if name in existing:
+                    if members:
+                        stats['families_extended'] += 1
+                        associations.extend((existing[name], s) for s in members)
+                elif name in new_members:
+                    new_members[name].extend(members)
+                elif members or include_empty:
+                    new_families.append({'name': name, 'original_name': orthofinder_id, 'method_id': method_id})
+                    new_members[name] = members
+                else:
+                    stats['families_skipped_empty'] += 1
+
+                if len(new_families) >= BATCH_FAMILIES or len(associations) >= 10 * BATCH_FAMILIES:
+                    flush()
+
+                if line_count % 50000 == 0:
                     logger.info(f"📊 Processed {line_count} lines from OrthoFinder file...")
 
-        logger.debug(f"📦 Final batch commit with {len(families)} families...")
-        add_families(families, family_members)
-        logger.info(f"✅ Finished processing {line_count} lines from OrthoFinder file.")
+        flush()
+    except Exception:
+        session.rollback()
+        raise
 
-    except Exception as e:
-        print_log_error(logger, f'❌ Error while adding families from orthofinder: {e}')
-
-
+    logger.info(f"✅ Finished processing {filename}")
+    logger.info(f"   Families created: {stats['families_created']}")
+    logger.info(f"   Existing families that received new genes: {stats['families_extended']}")
+    logger.info(f"   Gene-family associations added: {stats['associations']}")
+    if not include_empty:
+        logger.info(f"   Families skipped (no gene loaded in the database): {stats['families_skipped_empty']}")
+    logger.info(f"   Protein coding genes not found in any orthogroup: {len(gene_hash)}")
 
 
 try:
@@ -221,7 +206,7 @@ try:
     Session = sessionmaker(bind=engine)
     session = Session()
 
-    add_families_from_orthofinder(args.orthogroups_file, args.description)
+    add_families_from_orthofinder(args.orthogroups_file, args.description, args.include_empty)
 
     session.close()
 

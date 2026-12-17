@@ -16,13 +16,15 @@ coverage.xml
 tmpgit
 bin
 lib
+lib64
 include
 pip-selfcheck.json
 
 /CoNekT/config.py
 # /CoNekT/scripts/populate_conekt_grasses.sh
 /CoNekT/scripts/clear_database.sh
-/CoNekT/scripts/setup_variables.sh
+/CoNekT/scripts/setup_*.sh
+!/CoNekT/scripts/setup_variables.template.sh
 
 /ftp
 

@@ -3,8 +3,6 @@
 
 set -e  # Sair em caso de erro
 
-source CoNekT/bin/activate
-
 # Cores para output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -15,8 +13,12 @@ NC='\033[0m' # Sem cor
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
+# Ativa o ambiente virtual (caminho relativo à raiz do projeto)
+source "$PROJECT_DIR/CoNekT/bin/activate"
+
 # Criar diretório de resultados de testes
 TEST_RESULTS_DIR="$PROJECT_DIR/CoNekT/tests/results"
+mkdir -p "$TEST_RESULTS_DIR"
 
 # Timestamp para os arquivos de resultados
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
@@ -128,7 +130,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --cov)
-            PYTEST_ARGS="$PYTEST_ARGS --cov=CoNekT/conekt --cov-report=term-missing --cov-report=html:$TEST_RESULTS_DIR/htmlcov_$TIMESTAMP"
+            PYTEST_ARGS="$PYTEST_ARGS --cov=conekt --cov-report=term-missing --cov-report=html:$TEST_RESULTS_DIR/htmlcov_$TIMESTAMP"
             shift
             ;;
         --no-cov)
